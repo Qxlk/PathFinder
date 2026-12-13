@@ -1,49 +1,163 @@
 local Players = game:GetService("Players")
-local LP = Players.LocalPlayer
-local mouse = LP:GetMouse()
-local shift = 0x10
-local debounce = false
+local Http = game:GetService("HttpService")
 
-while true do
-    task.wait(0.05)
-    if ismouse1pressed() and iskeypressed(shift) and not debounce then
-        debounce = true
-        local mouseX = mouse.X
-        local mouseY = mouse.Y
-        print("Click " .. mouseX .. ", " .. mouseY)
+local lp = Players.LocalPlayer
+local mouse = lp:GetMouse()
+local cam = workspace.CurrentCamera
+local pg = lp.PlayerGui
+local pgAddr = pg.Address
 
-        local closest = nil
-        local closestDist = math.huge
+local KEY = 0x10 -- Shift
 
-        for _, v in pairs(LP.PlayerGui:GetDescendants()) do
-            if v.ClassName == "ImageButton" or v.ClassName == "TextButton"
-            or v.ClassName == "TextLabel" or v.ClassName == "ImageLabel" then
-                local ok, absPos = pcall(function() return v.AbsolutePosition end)
-                local ok2, absSize = pcall(function() return v.AbsoluteSize end)
-                if ok and ok2 and absPos and absSize then
-                    local cx = absPos.X + absSize.X / 2
-                    local cy = absPos.Y + absSize.Y / 2
-                    local dx = cx - mouseX
-                    local dy = cy - mouseY
-                    local dist = math.sqrt(dx*dx + dy*dy)
-                    if dist < closestDist then
-                        closestDist = dist
-                        closest = v
+local visOff = 0x345
+local btnTextOff = 0xCB8
+
+local wantClass = {
+    ImageButton = true,
+    TextButton = true,
+    TextLabel = true,
+    ImageLabel = true,
+}
+
+local guiClass = {
+    Frame = true,
+    ScrollingFrame = true,
+    ImageButton = true,
+    TextButton = true,
+    TextLabel = true,
+    ImageLabel = true,
+    TextBox = true,
+    ViewportFrame = true,
+    CanvasGroup = true,
+}
+
+if _G.stopUiPicker then
+    _G.stopUiPicker()
+end
+
+local running = true
+_G.stopUiPicker = function()
+    running = false
+end
+
+task.spawn(function()
+    pcall(function()
+        local ver = type(getrbxversion) == "function" and getrbxversion()
+        if not ver or ver == "" or type(httpget) ~= "function" then return end
+
+        local function getJson(url)
+            local ok, res = pcall(httpget, url)
+            if not ok or type(res) ~= "string" or #res < 20 then return nil end
+            local ok2, t = pcall(function() return Http:JSONDecode(res) end)
+            return ok2 and type(t) == "table" and t or nil
+        end
+
+        local rbx = getJson("https://rbxoffsets.com/api/v1/windows/offsets/" .. ver .. "/verified/offsets.json")
+        local o99 = getJson("https://99offsetz.bot.nu/config.json")
+
+        local r1 = rbx and (rbx.Offsets or rbx.offsets or rbx) or {}
+        local r2 = o99 and (o99.Offset or o99) or {}
+
+        local g1, tb1 = r1.GuiObject or {}, r1.TextButton or {}
+        local g2, tb2 = r2.GuiObject or {}, r2.TextButton or {}
+
+        visOff = tonumber(g1.Visible) or tonumber(g2.Visible) or visOff
+        btnTextOff = tonumber(tb1.ContentText) or tonumber(tb2.ContentText) or btnTextOff
+    end)
+end)
+
+local function isVisible(obj)
+    if type(memory_read) ~= "function" then return true end
+    local cur = obj
+    while cur and cur.Address and cur.Address ~= 0 and cur.Address ~= pgAddr do
+        if guiClass[cur.ClassName] then
+            local ok, b = pcall(memory_read, "byte", cur.Address + visOff)
+            if not ok or b ~= 1 then
+                return false
+            end
+        end
+        cur = cur.Parent
+    end
+    return true
+end
+
+local function getBtnText(btn)
+    local addr = btn and btn.Address
+    if not addr or addr == 0 or type(memory_read) ~= "function" then return "" end
+    local ok, s = pcall(function()
+        local base = addr + btnTextOff
+        local len = memory_read("uintptr", base + 16)
+        local cap = memory_read("uintptr", base + 24)
+        if not len or len == 0 or len > 4096 then return "" end
+        local ptr = (cap and cap >= 16) and memory_read("uintptr", base) or base
+        if not ptr or ptr == 0 then return "" end
+        return string.sub(tostring(memory_read("string", ptr) or ""), 1, len)
+    end)
+    return ok and type(s) == "string" and s or ""
+end
+
+task.spawn(function()
+    local down = false
+    print("ready (Shift + Click)")
+
+    while running do
+        task.wait(0.05)
+
+        if ismouse1pressed() and iskeypressed(KEY) and not down then
+            down = true
+            local mx, my = mouse.X, mouse.Y
+            local vp = cam.ViewportSize
+            local hits = {}
+
+            print("Click " .. mx .. ", " .. my)
+
+            for _, v in ipairs(pg:GetDescendants()) do
+                if wantClass[v.ClassName] and isVisible(v) then
+                    local pos = v.AbsolutePosition
+                    local sz = v.AbsoluteSize
+                    if pos and sz and sz.X > 0 and sz.Y > 0
+                    and pos.X + sz.X > 0 and pos.Y + sz.Y > 0
+                    and pos.X < vp.X and pos.Y < vp.Y
+                    and mx >= pos.X and mx <= pos.X + sz.X
+                    and my >= pos.Y and my <= pos.Y + sz.Y then
+                        local dx = (pos.X + sz.X * 0.5) - mx
+                        local dy = (pos.Y + sz.Y * 0.5) - my
+                        hits[#hits + 1] = {
+                            obj = v,
+                            area = sz.X * sz.Y,
+                            dist = math.sqrt(dx * dx + dy * dy),
+                        }
                     end
                 end
             end
-        end
 
-        if closest then
-            print("Name: " .. closest.Name)
-            print("Class: " .. closest.ClassName)
-            print("Parent: " .. tostring(closest.Parent and closest.Parent.Name or "nil"))
-            print("Path: " .. closest:GetFullName())
-        else
-            print("No target visible")
-        end
+            table.sort(hits, function(a, b)
+                if a.area ~= b.area then return a.area < b.area end
+                return a.dist < b.dist
+            end)
 
-    elseif not ismouse1pressed() then
-        debounce = false
+            if #hits == 0 then
+                print("No target visible")
+            else
+                for i = 1, math.min(#hits, 3) do
+                    local v = hits[i].obj
+                    local txt = ""
+                    if v.ClassName == "TextLabel" then
+                        txt = v.Text or ""
+                    elseif v.ClassName == "TextButton" then
+                        txt = getBtnText(v)
+                    end
+
+                    print("Name: " .. v.Name)
+                    print("Class: " .. v.ClassName)
+                    if txt ~= "" then
+                        print("Text: " .. txt)
+                    end
+                    print("Path: " .. v:GetFullName())
+                end
+            end
+        elseif not ismouse1pressed() then
+            down = false
+        end
     end
-end
+end)
